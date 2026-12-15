@@ -26,7 +26,7 @@ actually delete.
 
 | Source → destination | Personal data present | Status |
 |---|---|---|
-| Backoffice `/order`, `/manual-order` → `orders` | `stops` — **since 2026-09-21 a structured array, not a flat string**: per-stop street address, **apartment number**, lat/long coordinates, and on some orders **contact name and phone**. Also `manual_data.customer` (name/email/phone), `review` (free text), `userId` | 🟡 Synced in full — see Open issues #1 and #5 |
+| Backoffice `/order`, `/manual-order` → `orders` | `stops` — **since 2026-09-21 a structured array, not a flat string** (platform orders, 8,404 of 8,404; manual orders are still flat text, 4,733 rows — measured 2026-11-17): per-stop street address, **apartment number**, lat/long coordinates, and on some orders **contact name and phone**. Also `manual_data.customer` (name/email/phone), `review` (free text), `userId` | 🟡 Synced in full — see Open issues #1 and #5 |
 | Backoffice `/hub`, `/route` → `hubs`, `routes` | None (hub/partner reference data) | ✅ Not a concern |
 | Stripe → `payments_stripe` | **None** — `raw_payload` allowlisted at sync time; no cardholder/customer name/email/address | ✅ Verified live 2026-08-12/13 |
 | Paytrail → `payments_paytrail` | **None now** — was storing `cardInfo` (BIN, last-4, country) verbatim until 2026-08-13; fixed with an allowlist and existing rows cleaned | ✅ Fixed + verified 2026-08-13 |
@@ -35,6 +35,7 @@ actually delete.
 | `orders` → **deletion backups** (`backups/deleted_orders/*.json`) | Full order rows, **including `stops`** | 🟡 See "Deletion backups" below — the reason this file exists |
 | **Airtable `Palautteet`** → `core.feedback` → `public.customer_feedback` | **Email deliberately NOT synced** — `Sähköposti` holds a real address on 1,342 of 1,344 source records and is dropped at ingest by an allowlist. Free-text comments ARE synced, scrubbed for emails/phones/addresses/IBANs. Measured before deciding: across 1,339 staff comments, 0 emails, 0 phones, 0 addresses, 2 personal names. Live sync applied 1 redaction across 1,344 rows. No order key exists on the source, so this cannot be joined to `orders`. | ✅ New source 2026-09-22 |
 | **Statistics Finland (Paavo WFS)** → `geo.paavo_area` | **None** — open public statistics about postcode *areas*, never about people. Verified against the live 2026 layer: every column is an area-level aggregate, and Statistics Finland itself withholds figures for areas too small to publish (91 of 3,018 areas). No inbound personal data; nothing about Apukuski is sent outward — the WFS request carries no customer data, only a layer name. | ✅ New source 2026-09-21 |
+| `orders` → **`board.orders` view** → **Board dashboard** (`apukuski-dash-nexus` edge function `aws-master-data`) as login role `board_readonly` | **No customer identity.** Order id (pseudonymous: links back to a person only via the Backoffice), order state/type/origin, first schedule date, price incl. VAT, review **rating** (1–5, comment never leaves `orders`; 90 orders), hub id, partner **trade name** (91 values — subcontractors, not customers; some are sole traders trading under a personal name, e.g. a first name, so this is *worker* data), and **pickup city** derived inside the database from the address (11,873 orders, 262 cities, **157 of them with ≤ 2 orders** — village-level, a quasi-identifier when combined with date). No addresses, postcodes, customer name/email/phone, `user_id` or review text. The view stores nothing; erasure in `orders` takes effect at once. | 🟡 Migration 060 written and tested 2026-11-17, **not yet applied** |
 
 ---
 
@@ -338,3 +339,38 @@ API response on the date given.
   then re-verified: only `bi_chatbot_readonly` (SELECT) and `service_role` remain.
   **Every new object in `public` reopens this.** Migration 033 PART 2 closed the same trapdoor
   for `windsor`/`core`. Worth a standing assertion rather than remembering each time.
+- **2026-11-17** — **New consumer of order data: the Board dashboard** (migration 060, written
+  and tested, **not applied** — Jussi decides when). The Board's edge function today pulls full
+  orders from the Backoffice API, addresses and customer data included, and keeps 15 fields; this
+  gives it a narrower path from Supabase. Design, each point decided or verified rather than
+  assumed:
+  - A dedicated login role `board_readonly` (NOLOGIN until the password is set by hand) with
+    **SELECT on one owner-rights view, `board.orders`, and nothing on `orders`**.
+    `service_role` would have worked and was rejected: it bypasses RLS on every table.
+  - **Column grants were ruled out by measurement, not taste.** `orders_reporting` is
+    security_invoker and reads `stops` and `manual_data` internally, so reading it means holding
+    SELECT on exactly those columns. Its `pickup_city` is NULL on all 13,182 rows, and it has no
+    rating, so it could not serve the Board anyway.
+  - **No RLS policy, deliberately** (Jussi, 2026-11-17). The view runs as `postgres`, which has
+    BYPASSRLS, and the role touches `orders` through nothing else, so a policy would never be
+    evaluated. The boundary is the view's column list plus the grants.
+  - **A new `board` schema, not `public`**, so none of `public`'s default ACLs apply (full DML
+    for anon/authenticated, SELECT for `bi_chatbot_readonly`); explicit REVOKEs anyway.
+  - Tested on a local Postgres 17 replica of the live roles and default ACLs: anon,
+    authenticated, service_role and the BI role are denied; `board_readonly` is denied on
+    `orders`, its columns, `orders_reporting` and every write. The privilege check in the
+    migration returns exactly SELECT on `board.orders` plus schema USAGE on `board` and
+    `public`, and it flagged a planted column grant, policy and membership.
+  - **What any login role inherits through PUBLIC, checked live:** USAGE on `public` (holds no
+    data grant to PUBLIC), TEMP on the database, and EXECUTE on 11 SECURITY DEFINER refresh
+    functions in `core`/`geo`, which are unreachable because PUBLIC has no USAGE on those
+    schemas. The role's `default_transaction_read_only` is a default the role can switch off
+    (tested), so it is not counted as a control.
+  - Residual risk, recorded rather than fixed: pickup city is village-grain (157 cities with
+    ≤ 2 orders). Combined with a date and the order id it narrows to a household for someone
+    who already has Backoffice access. The Board receives the same field today, so this is no
+    new disclosure; coarsening it would change the Board's city KPI and is the Board owner's
+    call.
+  - Not personal data, recorded so the numbers are not misread: the demo flag and `GSI1PK`
+    are not synced, so the Board cannot exclude demo and partner-app orders from this source
+    yet. Manual prices that are not a total (`"119e/h"`) are NULL here rather than EUR 119.
