@@ -1,0 +1,60 @@
+# Ledger sync: Backoffice GET /ledger -> Supabase core.ledger_orders / core.ledger_rows, via
+# scripts/sync_ledger.py. Hourly, current + previous month, about 11 s per run (Dec 2026 volumes).
+#
+# Triggers are `schedule` and `workflow_dispatch` ONLY. Never add `pull_request` or `push`:
+# this repository is PUBLIC, and a pull request from a fork must never run with these secrets.
+#
+# Secrets to add under Settings -> Secrets and variables -> Actions (names only, same as .env):
+#   BACKOFFICE_API_URL, BACKOFFICE_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_KEY
+#
+# The migration supabase/migrations/061_ledger.sql must be applied before the first non-dry run;
+# until then the RPC `upsert_ledger` does not exist and every write fails loudly.
+name: Ledger sync
+
+on:
+  schedule:
+    - cron: '23 * * * *'         # hourly, off the hour (GitHub drops on-the-hour runs under load)
+  workflow_dispatch:
+    inputs:
+      period:
+        description: 'One month, YYYY-MM (default: current + previous Helsinki month)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Fetch, transform and check against view=totals; write nothing'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ledger-sync             # one writer at a time; a slow hour must not overlap the next
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BACKOFFICE_API_URL: ${{ secrets.BACKOFFICE_API_URL }}
+      BACKOFFICE_API_KEY: ${{ secrets.BACKOFFICE_API_KEY }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Stdlib only: no pip install, nothing to cache.
+      - name: Scheduled run (current + previous month)
+        if: github.event_name == 'schedule'
+        run: python3 scripts/sync_ledger.py
+      - name: Manual run
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          args=""
+          [ -n "${{ inputs.period }}" ] && args="$args --period ${{ inputs.period }}"
+          [ "${{ inputs.dry_run }}" = "true" ] && args="$args --dry-run"
+          python3 scripts/sync_ledger.py $args
