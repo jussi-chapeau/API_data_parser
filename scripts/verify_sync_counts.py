@@ -27,11 +27,19 @@ import urllib.request
 from datetime import date, timedelta
 
 API_BASE = "https://qtml5qv6uk.execute-api.eu-central-1.amazonaws.com/production"
-API_KEY = "oz6Dcgxn5k3px6a3fN9NU5YHshMuYpxP4NNyMdi4"
 PROJECT_REF = "ybznbfezrdgzgptxkgul"
 MGMT_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 MAX_TRIES = 6
 BASE_BACKOFF = 1.0
+
+
+def _api_key() -> str:
+    """Backoffice key from the environment; never hardcode it (see docs/GDPR_REVIEW.md #6)."""
+    key = os.environ.get("BACKOFFICE_API_KEY")
+    if not key:
+        print("ERROR: BACKOFFICE_API_KEY required (export it from .env).", file=sys.stderr)
+        sys.exit(2)
+    return key
 
 
 def mgmt_sql(access_token: str, sql: str):
@@ -90,7 +98,7 @@ def fetch_count_with_backoff(ep: str, day: date) -> int:
     url = f"{API_BASE}{ep}?start_date={day.isoformat()}&end_date={day.isoformat()}"
     last_err = None
     for attempt in range(1, MAX_TRIES + 1):
-        req = urllib.request.Request(url, headers={"x-api-key": API_KEY})
+        req = urllib.request.Request(url, headers={"x-api-key": _api_key()})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read().decode("utf-8"))

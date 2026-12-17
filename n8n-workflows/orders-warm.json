@@ -74,7 +74,7 @@
           "parameters": [
             {
               "name": "x-api-key",
-              "value": "oz6Dcgxn5k3px6a3fN9NU5YHshMuYpxP4NNyMdi4"
+              "value": "BACKOFFICE_API_KEY"
             }
           ]
         },
@@ -120,7 +120,7 @@
           "parameters": [
             {
               "name": "x-api-key",
-              "value": "oz6Dcgxn5k3px6a3fN9NU5YHshMuYpxP4NNyMdi4"
+              "value": "BACKOFFICE_API_KEY"
             }
           ]
         },

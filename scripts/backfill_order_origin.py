@@ -13,17 +13,27 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
+import sys
 import urllib.parse
 import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
 API_BASE = "https://qtml5qv6uk.execute-api.eu-central-1.amazonaws.com/production"
-API_KEY = "oz6Dcgxn5k3px6a3fN9NU5YHshMuYpxP4NNyMdi4"
 SUPABASE_URL = "https://ybznbfezrdgzgptxkgul.supabase.co/rest/v1/orders"
 BATCH = 100
+
+
+def _api_key() -> str:
+    """Backoffice key from the environment; never hardcode it (see docs/GDPR_REVIEW.md #6)."""
+    key = os.environ.get("BACKOFFICE_API_KEY")
+    if not key:
+        print("ERROR: BACKOFFICE_API_KEY required (export it from .env).", file=sys.stderr)
+        sys.exit(2)
+    return key
 
 
 def get_service_key() -> str:
@@ -47,7 +57,7 @@ def get_service_key() -> str:
 def fetch_orders(day: str) -> list[dict]:
     url = f"{API_BASE}/order?start_date={day}&end_date={day}"
     out = subprocess.check_output(
-        ["curl", "-sS", "--max-time", "90", url, "-H", f"x-api-key: {API_KEY}"],
+        ["curl", "-sS", "--max-time", "90", url, "-H", f"x-api-key: {_api_key()}"],
         text=True,
     )
     data = json.loads(out)
