@@ -45,6 +45,8 @@ not tagged at the time.
   - Migration 063 applied: role `lovable_portal_readonly` (NOLOGIN until a password is set by
     hand) with SELECT on the ten `city_sizing_*` / `finland_benchmark_segments` objects only, for
     the Lovable BI portal's server side. anon keeps SELECT on them until the portal switches.
+  - Migration 064 applied: `core.customer_contact` (3,010 rows of customer emails from an unmerged
+    October migration) and its three RPCs dropped, no backup — GDPR #12 opened and closed.
   - Later the same day: migration 060 (`board_readonly`, merged 2026-12-15) **applied**; the role
     is NOLOGIN until its password is set by hand. Routes sync moved from N8N to
     `.github/workflows/routes-sync.yml` (daily 02:00 UTC; the N8N workflow deactivated), feedback

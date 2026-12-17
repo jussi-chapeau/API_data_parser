@@ -296,6 +296,22 @@ dashboard and update GitHub secret, N8N credential, local `.env` files the same 
 week of 2026-12-22, outside N8N's hourly order sync window; (4) `sync_log` shows every N8N
 workflow succeeding within the next cycle.
 
+### ✅ #12 — `core.customer_contact`: a live customer-email table whose migration never reached this branch (found and closed 2026-12-17)
+Found when the `audience-emails` player was dropped. On 2026-10-15 that player applied its
+migration 059 to production and ran its sync once; the branch was never committed or merged,
+so this repo carried no record of the table. Measured live 2026-12-17: **3,010 rows, 2,640
+distinct customer emails** (sources `stripe` 2026-01-09 onwards and `manual`), last written
+2026-10-15, never touched since. No reader: `anon`, `authenticated`, `service_role`,
+`bi_chatbot_readonly`, `board_readonly` and `lovable_portal_readonly` all lack SELECT; the
+only path is the three `public` RPCs the migration created (`audience_emails`,
+`upsert_customer_contact`, `refresh_manual_customer_contact`). The audiences it produced
+were imported into Attio by hand in October. **Purpose gone:** the Backoffice now serves
+customer email with marketing consent through `POST /customer/export`, consumed by the
+marketing bot, so this copy has no consumer and no erasure path. **Closed the same evening:** Jussi
+decided to drop it; migration 064 dropped the table and the three RPCs, no backup, verified
+(0 tables, 0 RPCs left). The player's files, saved outside git at
+`~/apukuski_exports/audience-emails-player-2026-10-15/`, can be deleted too.
+
 ### ⚪ #4 — Infrastructure regions
 Supabase is confirmed **EU (Frankfurt, eu-central-1)** — seen directly in the project
 dashboard 2026-08-12. N8N Cloud's processing region and the Backoffice API's own hosting are
@@ -522,3 +538,9 @@ API response on the date given.
   by another player. Checked with a fixed-string grep for the old value across the working
   tree and a 40-char-token grep over `scripts/` and `n8n-workflows/`. History not rewritten.
   No change to what data is synced. The pre-commit/CI secret check is still not built.
+- **2026-12-17 (evening)** — **`audience-emails` player dropped; `core.customer_contact` found
+  live.** Opened 🟡 #12: 3,010 rows / 2,640 customer emails in production since 2026-10-15 with
+  no reader role and no record in this branch. Its migration and scripts are preserved outside git
+  for the record. Recommendation: drop table and RPCs by migration; awaiting Jussi's yes.
+- **2026-12-17 (evening, later)** — **#12 closed.** Migration 064 applied: `core.customer_contact`
+  (3,010 rows / 2,640 emails) and its three RPCs dropped, no backup. `orders.user_id` kept (#3).
