@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Sync customer feedback from Airtable `Palautteet` into Supabase `core.feedback`.
 
-Source: base appGkn53DdtjFGmWV, table tblPTaUOxvIPLUu83, 1,344 records at time of writing.
+Source: base appGkn53DdtjFGmWV, table tblPTaUOxvIPLUu83, 1,423 records on 2026-12-17.
+Runs daily from .github/workflows/feedback-sync.yml (until 2026-12 it had run once, by hand).
 The neighbouring table "Feedback" (tblWGxD5qyFskuU9M) is EMPTY -- it carries an OrderID field
 and looks like the intended schema, but nothing was ever written to it. All real feedback is in
 Palautteet, which has no order key, so this data cannot be joined to `orders`. See migration 049.
@@ -28,10 +29,16 @@ SCRUBBING
   "Ystävällisiä" and "Muuttomiehet" would destroy the text while missing real names anyway.
   Two names in 1,339 comments is the measured residue; that is a review item, not a regex.
 
+WINDOW AND EXIT CODES
+  `--since YYYY-MM-DD` fetches only records modified on/after that UTC day (LAST_MODIFIED_TIME(),
+  so edits count too); without it the whole table is walked. The upsert is merge-only, so the
+  Action's overlapping 7-day window is harmless. Exit 0 ok, 1 fetch/write/email-check failure,
+  2 missing credentials or bad --since.
+
 Usage:
   export AIRTABLE_API_KEY=... SUPABASE_URL=... SUPABASE_SERVICE_KEY=...
-  python3 scripts/sync_airtable_feedback.py --dry-run
-  python3 scripts/sync_airtable_feedback.py
+  python3 scripts/sync_airtable_feedback.py --dry-run [--since 2026-09-22]
+  python3 scripts/sync_airtable_feedback.py [--since 2026-12-10]
 """
 
 from __future__ import annotations
@@ -85,11 +92,23 @@ def scrub(text: str) -> tuple[str, int]:
     return text, hits
 
 
-def airtable_records(key: str) -> list[dict]:
+def utc_day(d: str) -> str:
+    return datetime.strptime(d, "%Y-%m-%d").strftime("%Y-%m-%d")  # argparse: bad value exits 2
+
+
+def since_formula(since: str) -> str:
+    """Airtable formula: modified on or after `since` (YYYY-MM-DD, UTC midnight)."""
+    datetime.strptime(since, "%Y-%m-%d")  # ValueError on anything else -- no formula injection
+    return f"NOT(IS_BEFORE(LAST_MODIFIED_TIME(), DATETIME_PARSE('{since}T00:00:00Z')))"
+
+
+def airtable_records(key: str, since: str | None = None) -> list[dict]:
     out: list[dict] = []
     offset = None
     while True:
         params = {"pageSize": 100}
+        if since:
+            params["filterByFormula"] = since_formula(since)
         if offset:
             params["offset"] = offset
         url = f"https://api.airtable.com/v0/{BASE}/{TABLE}?{urllib.parse.urlencode(params)}"
@@ -166,7 +185,8 @@ def upsert(url: str, key: str, rows: list[dict]):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
-    args = ap.parse_args()
+    ap.add_argument("--since", type=utc_day, help="YYYY-MM-DD: only records modified on/after this UTC day")
+    args = ap.parse_args()  # a bad --since exits 2 here
 
     at_key = os.environ.get("AIRTABLE_API_KEY")
     su, sk = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SERVICE_KEY")
@@ -177,14 +197,24 @@ def main() -> int:
         print("ERROR: SUPABASE_URL and SUPABASE_SERVICE_KEY required.", file=sys.stderr)
         return 2
 
-    recs = airtable_records(at_key)
+    try:
+        recs = airtable_records(at_key, args.since)
+    except (urllib.error.URLError, TimeoutError) as e:
+        print(f"ERROR: Airtable fetch failed: {e}", file=sys.stderr)
+        return 1
     rows, total_hits = [], 0
     for r in recs:
         row, hits = build_row(r)
         rows.append(row)
         total_hits += hits
 
-    print(f"fetched {len(recs)} Airtable records")
+    window = f"modified since {args.since}" if args.since else "whole table"
+    print(f"fetched {len(recs)} Airtable records ({window})")
+    if args.since:
+        created = sum(1 for r in rows if (r.get("created_at") or "") >= args.since)
+        print(f"created since {args.since}  : {created}")
+    if rows:
+        print(f"newest createdTime       : {max(r.get('created_at') or '' for r in rows)}")
     print(f"scrub redactions applied: {total_hits} across {sum(1 for r in rows if r['scrub_hits'])} rows")
     print(f"rows with a CSAT score   : {sum(1 for r in rows if r.get('csat') is not None)}")
     print(f"rows with an NPS score   : {sum(1 for r in rows if r.get('nps') is not None)}")
@@ -203,12 +233,23 @@ def main() -> int:
         print("DRY RUN -- nothing written.")
         return 0
 
+    if not rows:
+        print("nothing to write.")
+        return 0
     written = 0
-    for i in range(0, len(rows), 200):
-        n = upsert(su, sk, rows[i:i + 200])
-        written += n if isinstance(n, int) else 0
-        print(f"  upserted {min(i + 200, len(rows))}/{len(rows)}")
-    print("done.")
+    try:
+        for i in range(0, len(rows), 200):
+            n = upsert(su, sk, rows[i:i + 200])
+            written += n if isinstance(n, int) else 0
+            print(f"  upserted {min(i + 200, len(rows))}/{len(rows)}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        detail = e.read().decode("utf-8", "replace")[:300] if isinstance(e, urllib.error.HTTPError) else ""
+        print(f"ERROR: Supabase upsert failed after {written} rows: {e} {detail}", file=sys.stderr)
+        return 1
+    print(f"written: {written} of {len(rows)} rows")
+    if written != len(rows):
+        print("ERROR: the RPC reported fewer rows than were sent.", file=sys.stderr)
+        return 1
     return 0
 
 

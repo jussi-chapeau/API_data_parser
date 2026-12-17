@@ -1,0 +1,63 @@
+# Feedback sync: Airtable `Palautteet` -> Supabase core.feedback (read as public.customer_feedback),
+# via scripts/sync_airtable_feedback.py. Daily, records modified in the last 7 days; a few seconds.
+#
+# Triggers are `schedule` and `workflow_dispatch` ONLY. Never add `pull_request` or `push`:
+# this repository is PUBLIC, and a pull request from a fork must never run with these secrets.
+#
+# Secrets to add under Settings -> Secrets and variables -> Actions (names only, same as .env):
+#   AIRTABLE_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_KEY
+#
+# The 7-day window overlaps on purpose: the upsert is merge-only, so re-sending a row is harmless,
+# and a week of failed runs still heals on the next green one. Longer gap -> run manually with an
+# empty `since` (whole table, ~1,400 rows).
+name: Feedback sync
+
+on:
+  schedule:
+    - cron: '41 4 * * *'         # daily 04:41 UTC, off the hour (GitHub drops on-the-hour runs under load)
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'YYYY-MM-DD: only records modified on/after this day (empty = whole table)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Fetch, scrub and check; write nothing'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feedback-sync           # one writer at a time
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      AIRTABLE_API_KEY: ${{ secrets.AIRTABLE_API_KEY }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Stdlib only: no pip install, nothing to cache.
+      - name: Scheduled run (last 7 days)
+        if: github.event_name == 'schedule'
+        run: python3 scripts/sync_airtable_feedback.py --since "$(date -u -d '7 days ago' +%F)"
+      - name: Manual run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SINCE: ${{ inputs.since }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          [ -n "$SINCE" ] && args+=(--since "$SINCE")
+          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+          python3 scripts/sync_airtable_feedback.py "${args[@]}"
