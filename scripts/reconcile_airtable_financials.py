@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import subprocess
 import sys
@@ -26,8 +27,16 @@ from pathlib import Path
 from typing import Any
 
 API_BASE = "https://qtml5qv6uk.execute-api.eu-central-1.amazonaws.com/production"
-API_KEY = "oz6Dcgxn5k3px6a3fN9NU5YHshMuYpxP4NNyMdi4"
 VAT_MULT = 1.255
+
+
+def _api_key() -> str:
+    """Backoffice key from the environment; never hardcode it (see docs/GDPR_REVIEW.md #6)."""
+    key = os.environ.get("BACKOFFICE_API_KEY")
+    if not key:
+        print("ERROR: BACKOFFICE_API_KEY required (export it from .env).", file=sys.stderr)
+        sys.exit(2)
+    return key
 
 
 def eur(val: str | None) -> float | None:
@@ -99,7 +108,7 @@ def fetch_api_snapshot(start: str, end: str) -> dict[str, dict]:
     def fetch(ep: str) -> list[dict]:
         url = f"{API_BASE}{ep}?start_date={start}&end_date={end}"
         out = subprocess.check_output(
-            ["curl", "-sS", url, "-H", f"x-api-key: {API_KEY}"],
+            ["curl", "-sS", url, "-H", f"x-api-key: {_api_key()}"],
             text=True,
         )
         data = json.loads(out)

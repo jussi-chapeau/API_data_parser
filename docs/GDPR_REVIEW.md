@@ -157,11 +157,19 @@ from that service. The same view redacts `manual_data`'s `customer`, `additional
 blocking in application code only. The data still sits in `orders` itself, so this narrows
 exposure rather than closing #1.
 
-### 🔴 #6 — Live Backoffice API key committed to a PUBLIC GitHub repo (found 2026-09-22)
-**Not yet actioned. Logged at Jussi's direction 2026-09-22; the decision to defer is his.**
+### 🟢 #6 — Live Backoffice API key committed to a PUBLIC GitHub repo (found 2026-09-22, closed 2026-12-17)
+**Closed 2026-12-17.** The key was rotated into five per-consumer keys, and the live N8N
+workflows were updated through the N8N API the same day (not re-imported from these files).
+The old key is being disabled by Joonas. Nine of the ten files are scrubbed: the four scripts
+read `BACKOFFICE_API_KEY` from the environment and exit with an error if it is unset, and the
+workflow JSONs carry the placeholder string `BACKOFFICE_API_KEY`, injected in the N8N UI at
+import, the same convention as `SUPABASE_SERVICE_KEY`. The tenth, `routes-sync.json`, is being
+deleted by a separate player. **Git history still holds the old value.** It was not rewritten
+(Jussi's decision); once the old key is disabled, that copy authenticates nothing. **Still
+open:** step 3's pre-commit/CI check. Nothing yet stops the next literal key being committed.
 
-`oz6Dcg…Mdi4` — the live value of `BACKOFFICE_API_KEY`, verified identical to the one in `.env`
-— is hardcoded in **ten tracked files**:
+Original finding, kept for the record. `oz6Dcg…Mdi4`, then the live value of
+`BACKOFFICE_API_KEY`, was hardcoded in **ten tracked files**:
 
 | | |
 |---|---|
@@ -190,7 +198,7 @@ placeholder discipline was applied to the Supabase key and not to this one.
 3. Replace all ten occurrences with an env lookup / placeholder, and add a pre-commit or CI
    check so the next one fails loudly rather than shipping.
 
-Steps 2–3 are ready to do on request; step 1 is not something this repo can perform.
+Steps 1–3 done 2026-12-17 except the pre-commit/CI check (see the closing note above).
 
 ### 🟡 #7 — Our own repair snapshot was BI-readable (found and closed 2026-09-22)
 `scripts/repair_stops_structure.py` wrote `public.orders_stops_backup_20260921` before the
@@ -505,3 +513,12 @@ API response on the date given.
   the whole table (the one already recorded); email check clean. Field names on new records match
   the old ones. `Partner` is blank on every response since at least 2026-03, a form issue
   outside this sync. First real write is the conductor's, after merge.
+
+- **2026-12-17** — **#6 closed: old Backoffice key scrubbed.** The key was rotated into five
+  per-consumer keys; Joonas is disabling the old one. Its literal was removed from the four
+  scripts (now `os.environ["BACKOFFICE_API_KEY"]` with an exit if unset) and from six workflow
+  JSONs (`orders-hot/warm/cool`, `backfill`, `paytrail-payment-callback-tracking`,
+  `reference-sync`; now the `BACKOFFICE_API_KEY` placeholder). `routes-sync.json` is deleted
+  by another player. Checked with a fixed-string grep for the old value across the working
+  tree and a 40-char-token grep over `scripts/` and `n8n-workflows/`. History not rewritten.
+  No change to what data is synced. The pre-commit/CI secret check is still not built.
