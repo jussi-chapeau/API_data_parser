@@ -32,6 +32,18 @@ the decimals away on top (2515.43 EUR stored as 2515). Fixed in migration 056: s
 `internal_cost_cents`. The backend is renaming the field to `internalCostCents`, which has
 NOT shipped; `scripts/sync_routes.py` reads both shapes and records which one it saw.
 
+**`/ledger` needs `lookback=0`, and the only stop signal is `cursor: null`.** The default
+`lookback=6` pulls six months of unpaid partner rows onto the first page and crosses API
+Gateway's 29 s wall: `504 Endpoint request timed out`, and retrying the same call can never
+help. Pass `lookback=0` (3–6 s for a month). While paging, a page can hold **0 orders with
+`cursor` still set**, because orders whose rows were all filtered away are dropped from the page
+but still counted in `orders_in_range` (December 2026: 222 in range, 189 returned; `limit=3`
+gave 1 order). Stop only on `cursor: null`, de-duplicate by `order_id`. `totals` covers one
+page, so a month's totals are valid only when the whole month fits one page (`limit=500`).
+Also: `created_reason`, `created_from` and `meta` are **absent** (key missing) on most rows,
+and `order_type` is `{en, fi}`, not `null`. `scripts/sync_ledger.py` does all of this and
+checks its walk against `view=totals` per holder on every run.
+
 **Non-numeric manual `charge.charge` values.** Some manual orders store rates or free text
 (e.g. `"119e/h"`, `"119e/h + laatikot 3,20e/kpl"`). Parser must reject these for
 `total_incl_vat_cents` but keep `raw_charge_total` in `manual_data`.

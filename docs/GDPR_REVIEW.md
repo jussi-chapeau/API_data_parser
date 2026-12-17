@@ -36,6 +36,7 @@ actually delete.
 | **Airtable `Palautteet`** → `core.feedback` → `public.customer_feedback` | **Email deliberately NOT synced** — `Sähköposti` holds a real address on 1,342 of 1,344 source records and is dropped at ingest by an allowlist. Free-text comments ARE synced, scrubbed for emails/phones/addresses/IBANs. Measured before deciding: across 1,339 staff comments, 0 emails, 0 phones, 0 addresses, 2 personal names. Live sync applied 1 redaction across 1,344 rows. No order key exists on the source, so this cannot be joined to `orders`. | ✅ New source 2026-09-22 |
 | **Statistics Finland (Paavo WFS)** → `geo.paavo_area` | **None** — open public statistics about postcode *areas*, never about people. Verified against the live 2026 layer: every column is an area-level aggregate, and Statistics Finland itself withholds figures for areas too small to publish (91 of 3,018 areas). No inbound personal data; nothing about Apukuski is sent outward — the WFS request carries no customer data, only a layer name. | ✅ New source 2026-09-21 |
 | `orders` → **`board.orders` view** → **Board dashboard** (`apukuski-dash-nexus` edge function `aws-master-data`) as login role `board_readonly` | **No customer identity.** Order id (pseudonymous: links back to a person only via the Backoffice), order state/type/origin, first schedule date, price incl. VAT, review **rating** (1–5, comment never leaves `orders`; 90 orders), hub id, partner **trade name** (91 values — subcontractors, not customers; some are sole traders trading under a personal name, e.g. a first name, so this is *worker* data), and **pickup city** derived inside the database from the address (11,873 orders, 262 cities, **157 of them with ≤ 2 orders** — village-level, a quasi-identifier when combined with date). No addresses, postcodes, customer name/email/phone, `user_id` or review text. The view stores nothing; erasure in `orders` takes effect at once. | 🟡 Migration 060 written and tested 2026-11-17, **not yet applied** |
+| **Backoffice `/ledger`** → `core.ledger_orders`, `core.ledger_rows` → `public.ledger_order_economics`, `core.partners` (hourly, `scripts/sync_ledger.py` from a GitHub Action) | **No customer identity.** Order id (pseudonymous), execution time, hub/organization ids, partner **trade name** (worker data where a sole trader trades under a personal name, as in the Board row), money in cents excl./incl. VAT, settlement status. **Deliberately not stored, verified on the live December 2026 response (189 orders, 975 rows):** the order's `sk` (`USER#{customerId}`, a customer key, on 189/189 orders), the `invoice` record, the rows' `notes`/`edits` free text (175 edits; staff commentary about partners and customers), `meta`. The sync copies an allowlist of named fields, and `tests/test_sync_ledger.py` asserts the payload carries none of those keys. Readers: `service_role` (writer, via a SECURITY DEFINER RPC), `bi_chatbot_readonly` (SELECT on the view, and on the `core` tables through `core`'s default privileges from migration 022). | ✅ New source 2026-12-17; migration 061 written, **not yet applied** |
 
 ---
 
@@ -374,3 +375,21 @@ API response on the date given.
   - Not personal data, recorded so the numbers are not misread: the demo flag and `GSI1PK`
     are not synced, so the Board cannot exclude demo and partner-app orders from this source
     yet. Manual prices that are not a total (`"119e/h"`) are NULL here rather than EUR 119.
+- **2026-12-17** — **New source: Backoffice `GET /ledger`** (the settlement ledger), synced hourly
+  into `core.ledger_orders` / `core.ledger_rows` by `scripts/sync_ledger.py` (migration 061,
+  written and dry-run tested, **not applied**; Jussi applies). Checked on the live December
+  response rather than the document: every order carries `sk = USER#{customerId}`, a direct
+  customer key; 12 orders carry an `invoice` record; rows carry `notes` and `edits` with staff
+  free text (175 edits, 0 notes in December). **None of those is stored.** The sync builds its
+  payload from an allowlist of named fields, so a new upstream field cannot arrive by accident,
+  and a test asserts the serialised payload contains no `sk`, `USER#`, `HUB#`, `notes`, `edits`,
+  `invoice` or `meta`. What is stored is order id, time, hub/org ids, partner trade name and
+  money. `organization_name` is the same worker-data field the Board row already records.
+  Write path is a SECURITY DEFINER RPC in `public` executable by `service_role` only (pattern
+  from 049); `anon`/`authenticated`/`PUBLIC` are revoked on both tables and both views.
+  `bi_chatbot_readonly` reads the `core` tables through 022's default privileges, stated in the
+  migration so it is a decision, not a leftover. **Noted, not adopted:** the same document
+  describes `POST /customer/export`, which returns name, email, phone and marketing consent for
+  the customers behind a list of orders (`docs/api/BACKOFFICE_CUSTOMER_EXPORT.md`). Nothing in
+  this repo calls it. If something will, that is a new personal-data flow: row + log entry here
+  first, and consent filtering is the caller's job, not the API's.

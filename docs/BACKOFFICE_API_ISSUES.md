@@ -7,7 +7,8 @@
 All findings below were reproduced against the live production API on 2026-07-29.
 Every claim includes the request used, so each item should be independently verifiable.
 
-Working endpoints: `/order`, `/manual-order`, `/route`, `/hub`, `/customer`, `/organization`.
+Working endpoints: `/order`, `/manual-order`, `/route`, `/hub`, `/customer`, `/organization`;
+since 2026-12-16 also `/ledger`, `/ledger/enums` and `POST /customer/export` (items 18–21).
 
 ---
 
@@ -575,6 +576,51 @@ The exposure is unbounded: nothing prevents a fifth rerun tomorrow.
 
 ---
 
+## P3 (cont.) — `/ledger`, found while adopting it (2026-12-17)
+
+Measured against production December 2026 (222 orders in range, 189 with rows, 975 rows), the
+day after the endpoint was documented. None of these blocks the sync, which copies an allowlist
+of fields and tolerates every shape below. They are doc-vs-reality gaps worth closing at source.
+Contract as this repo reads it: `docs/api/BACKOFFICE_LEDGER_ENDPOINT.md`.
+
+### 18. `/ledger` `order_type` is an object, the document says `null`
+
+```bash
+curl -s -H "x-api-key: $BO_KEY" "$BO_URL/ledger?period=2026-12&lookback=0&limit=500" \
+  | jq -c '[.orders[].order_type] | group_by(type) | map({(.[0]|type): length}) | add'
+# -> {"object":189}      every order: {"en": "Moving service", "fi": "Muuttopalvelu"}
+```
+
+**Requested:** document the `{en, fi}` shape, and say whether `null` can still occur.
+
+### 19. `/ledger` rows omit `created_reason` and `created_from` on most rows
+
+Both are listed as standard row fields. Present on **161 of 975** rows; absent (not `null`:
+the key is missing) on 814. `meta` is likewise absent on 720 rows rather than `null`.
+
+**Requested:** either emit the keys always (`null` when unknown) or mark them optional in the
+document. Consumers that read `row["created_reason"]` without a default crash on 83% of rows.
+
+### 20. DynamoDB internals leak on a subcontractor row
+
+One `subcontractor:posti` row (status `BOOKED`) carries `GSI3PK`, `GSI3SK`, `external_ref` and
+`attempts` next to the documented fields. Harmless to a consumer that allowlists, but index
+keys are not part of the contract and the booking states hint at a second record type being
+serialised whole.
+
+**Requested:** strip the item to the documented row shape before returning it.
+
+### 21. `limit` is applied before rows-less orders are dropped
+
+`limit=3` returned **1** order with a cursor set. The document explains this under paging (a
+page can be short or empty while `cursor` is set) but the parameter table still says "orders
+per page". Anyone who stops on an empty or short page loses data silently.
+
+**Requested:** in the parameter table, define `limit` as "orders walked per page, before
+filtering", and keep the "stop only on `cursor: null`" rule next to it.
+
+---
+
 ## Summary
 
 | # | Issue | Priority | Requested change |
@@ -596,6 +642,10 @@ The exposure is unbounded: nothing prevents a fifth rerun tomorrow.
 | 15 | Tokmanni/Rusta/Huutokaupat.com partner channels: zero tagged orders | P2 | Confirm integrations are live; explain the gap |
 | 16 | 46 bulk-created orders for one partner, all `platformFee: 0` (~€6,004 at stake) | **P1** | Confirm bulk-import path; confirm fee waiver vs. bug |
 | 17 | Route import has no idempotency key — reruns mint duplicate orders (root cause of #16; 34 gigs / €16,520 overstated in Aug) | **P1** | Add idempotency key; clean up 6 remaining Aug duplicate groups |
+| 18 | `/ledger` `order_type` is `{en, fi}`, doc says `null` | P3 | Document the object shape |
+| 19 | `/ledger` rows omit `created_reason` / `created_from` on 814 of 975 rows | P3 | Emit always, or mark optional |
+| 20 | DynamoDB keys (`GSI3PK`, `GSI3SK`, …) leak on a subcontractor ledger row | P3 | Strip to the documented shape |
+| 21 | `/ledger` `limit` counts orders before filtering: `limit=3` returned 1 | P3 | Define `limit` precisely in the parameter table |
 
 **If only three are actioned:** #3 (`userId`) unlocks all customer analytics,
 #2 stops revenue being misreported, #1 recovers the entire routes dataset. #16 is
