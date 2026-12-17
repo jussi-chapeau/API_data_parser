@@ -45,8 +45,11 @@ not tagged at the time.
   - Migration 063 applied: role `lovable_portal_readonly` (NOLOGIN until a password is set by
     hand) with SELECT on the ten `city_sizing_*` / `finland_benchmark_segments` objects only, for
     the Lovable BI portal's server side. anon keeps SELECT on them until the portal switches.
-  - Not deployed in this release: migration 060 (`board_readonly`), merged 2026-12-15 but not
-    applied; `.github/workflows/routes-sync.yml` still with its player.
+  - Later the same day: migration 060 (`board_readonly`, merged 2026-12-15) **applied**; the role
+    is NOLOGIN until its password is set by hand. Routes sync moved from N8N to
+    `.github/workflows/routes-sync.yml` (daily 02:00 UTC; the N8N workflow deactivated), feedback
+    sync scheduled (`feedback-sync.yml`, daily 04:41 UTC, 1,423 rows on first run), and the old
+    Backoffice key scrubbed from every committed file after rotation into five consumer keys.
 
 ## v1.13.0 — 2026-09-23
 
