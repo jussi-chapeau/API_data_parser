@@ -254,3 +254,12 @@ halves need casting; fixing only the new side leaves the type wrong while lookin
 name, ordinal position and type (`core.schema_contract`). Empty means the contract holds; any
 row is a break a consumer will hit. Check it after any view change — and update the frozen
 contract only when a change is intended and agreed, never to silence drift.
+
+**Every `scripts/` Python runs once unless an Action schedules it; check `synced_at` before
+trusting a table.** `scripts/sync_airtable_feedback.py` filled `core.feedback` on 2026-09-22 and
+was never scheduled. The table looked healthy (1,345 rows, clean dates) while Airtable kept
+receiving responses: 78 were missing by 2026-12-17, and the BI chatbot answered from a table that
+had stopped three months earlier. Nothing failed, so nothing alerted. Before reading any table as
+current, look at `max(synced_at)` (or the newest source date) and find the
+`.github/workflows/*.yml` or N8N schedule that writes it. If neither exists, it is a snapshot.
+Feedback is now daily from `.github/workflows/feedback-sync.yml`.
