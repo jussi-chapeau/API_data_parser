@@ -1,0 +1,63 @@
+# Routes sync: Backoffice /route -> Supabase public.routes, via scripts/sync_routes.py.
+# The ONLY writer of public.routes since 2026-12-15 (the N8N "Routes Sync" workflow is retired,
+# see N8N_WORKFLOW_IDS.md).
+#
+# Triggers are `schedule` and `workflow_dispatch` ONLY. Never add `pull_request` or `push`:
+# this repository is PUBLIC, and a pull request from a fork must never run with these secrets.
+#
+# Secrets to add under Settings -> Secrets and variables -> Actions (names only, same as .env):
+#   BACKOFFICE_API_URL, BACKOFFICE_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_KEY
+name: Routes sync
+
+on:
+  schedule:
+    - cron: '0 2 * * *'          # 02:00 UTC daily, the slot the N8N job held (04:00 Helsinki)
+  workflow_dispatch:
+    inputs:
+      start:
+        description: 'First service date, YYYY-MM-DD (default 2026-05-01, the backfill start)'
+        required: false
+        default: ''
+      end:
+        description: 'Last service date, YYYY-MM-DD (default today + 14 days)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Fetch and report only; write nothing'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: routes-sync             # two overlapping writers once crashed Supabase (docs/GOTCHAS.md)
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BACKOFFICE_API_URL: ${{ secrets.BACKOFFICE_API_URL }}
+      BACKOFFICE_API_KEY: ${{ secrets.BACKOFFICE_API_KEY }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Stdlib only: no pip install, nothing to cache.
+      - name: Scheduled run (rolling 45 days)
+        if: github.event_name == 'schedule'
+        run: python3 scripts/sync_routes.py --days 45
+      - name: Manual run
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          args=""
+          [ -n "${{ inputs.start }}" ] && args="$args --start ${{ inputs.start }}"
+          [ -n "${{ inputs.end }}" ]   && args="$args --end ${{ inputs.end }}"
+          [ "${{ inputs.dry_run }}" = "true" ] && args="$args --dry-run"
+          python3 scripts/sync_routes.py $args

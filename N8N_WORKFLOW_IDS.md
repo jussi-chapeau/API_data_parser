@@ -1,6 +1,6 @@
 # N8N Workflow IDs
 
-Last verified: 2026-09-16
+Last verified: 2026-12-15 (Routes Sync row; other rows as of 2026-09-16)
 
 ## Sync Workflows
 
@@ -9,7 +9,7 @@ Last verified: 2026-09-16
 | Orders Hot Sync (last 3 days) | 9hWlvNyCs8HmfZly | Every hour | Active |
 | Orders Warm Sync (days 4-14) | CcOBd7IELOnbonYL | Every 6h | Active |
 | Orders Cool Sync (days 15-45) | QKbM3UvkJ8Yjkhb1 | Daily 03:00 | Active |
-| Routes Sync (last 45 days) | cgEcgz89U6Rp7UJH | Daily 04:00 | Active |
+| Routes Sync (last 45 days) | cgEcgz89U6Rp7UJH | ~~Daily 04:00~~ | **RETIRED 2026-12-15** — read `internalCost`, a field `/route` no longer sends (renamed `internalCostCents`), so every nightly run wrote NULL into the route cost; also never wrote `started_at` to `sync_log`, and logged two rows per run (two triggers or two live copies — see GOTCHAS on duplicate Routes Sync). Replaced by the GitHub Action `.github/workflows/routes-sync.yml` running `scripts/sync_routes.py` daily 02:00 UTC, the only writer of `public.routes`. Jussi deactivates the N8N workflow in the UI. JSON removed from `n8n-workflows/`; do not re-import. |
 | Reference Data Sync (hubs weekly) | D62F3xpZ443ZFUwa | Weekly Mon 02:00 | Active |
 | Backfill (manual, full history) | JH2On4vSuJidzbyU | Manual + webhook | Active |
 | Ads Google Daily Sync (last 30 days) | CZbzvcmagNxvC1JN | ~~Daily 05:00~~ | **DEACTIVATED 2026-09-16** — migrated to Windsor. Wrote `ads_google_campaign_daily`, now a view over `core`. Do not re-enable. |
