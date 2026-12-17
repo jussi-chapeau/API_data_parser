@@ -27,7 +27,7 @@ actually delete.
 | Source → destination | Personal data present | Status |
 |---|---|---|
 | Backoffice `/order`, `/manual-order` → `orders` | `stops` — **since 2026-09-21 a structured array, not a flat string** (platform orders, 8,404 of 8,404; manual orders are still flat text, 4,733 rows — measured 2026-11-17): per-stop street address, **apartment number**, lat/long coordinates, and on some orders **contact name and phone**. Also `manual_data.customer` (name/email/phone), `review` (free text), `userId` | 🟡 Synced in full — see Open issues #1 and #5 |
-| Backoffice `/hub`, `/route` → `hubs`, `routes` | None (hub/partner reference data) | ✅ Not a concern |
+| Backoffice `/hub`, `/route` → `hubs`, `routes` | None (hub/partner reference data). `routes` re-verified 2026-12-15 against the live response: route id, service date, hub id, partner trade name, order ids, cost in cents — no customer fields. Since 2026-12-15 written by GitHub Actions (`scripts/sync_routes.py`), not N8N | ✅ Not a concern |
 | Stripe → `payments_stripe` | **None** — `raw_payload` allowlisted at sync time; no cardholder/customer name/email/address | ✅ Verified live 2026-08-12/13 |
 | Paytrail → `payments_paytrail` | **None now** — was storing `cardInfo` (BIN, last-4, country) verbatim until 2026-08-13; fixed with an allowlist and existing rows cleaned | ✅ Fixed + verified 2026-08-13 |
 | ~~Supermetrics~~ → `ads_*`, `analytics_ga_*` | Aggregate only | ⚪ Being retired — GA4 leg switched off 2026-09-14, ads legs pending |
@@ -165,7 +165,7 @@ exposure rather than closing #1.
 | | |
 |---|---|
 | Scripts | `backfill_order_origin.py:24`, `reconcile_airtable_financials.py:29`, `verify_sync_counts.py:30`, `backfill_missing_months.py:38` |
-| Workflows | `orders-cool.json`, `orders-warm.json`, `backfill.json`, `routes-sync.json`, `reference-sync.json`, `paytrail-payment-callback-tracking.json` |
+| Workflows | `orders-cool.json`, `orders-warm.json`, `backfill.json`, ~~`routes-sync.json`~~ (file removed 2026-12-15 — the value stays in git history), `reference-sync.json`, `paytrail-payment-callback-tracking.json` |
 
 Present since commit `ecfad66`. **`jussi-chapeau/API_data_parser` is PUBLIC** (confirmed via
 `gh repo view`, 2026-09-22).
@@ -261,6 +261,24 @@ API response on the date given.
 
 ## Review log
 
+- **2026-12-15** — **`routes` writer moved from N8N to GitHub Actions** (`.github/workflows/
+  routes-sync.yml` running `scripts/sync_routes.py`; N8N *Routes Sync* retired, its JSON removed).
+  Checked against the live `/route` response before writing this: the fields are route id,
+  service date, hub id, partner trade name, order ids, warehouse order ids and a cost in cents —
+  no customer name, address or contact, so the "Not a concern" row above still holds. Three
+  points for the record:
+  - **Credentials now also live in GitHub Actions secrets** (`BACKOFFICE_API_URL`,
+    `BACKOFFICE_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`): a new place the Backoffice key
+    and the Supabase service-role key are held. The workflow runs on `schedule` and
+    `workflow_dispatch` only — never `pull_request` — because the repo is public and a fork PR
+    must not see them. The Supabase key is service-role, so it can read `orders`; the Action
+    uses it only to upsert `routes` and insert `sync_log`, and that is reviewable in one file.
+  - **Issue #6 shrinks by one file, not in substance:** removing `routes-sync.json` takes one
+    of the ten hardcoded copies of the live `BACKOFFICE_API_KEY` out of the tree, but the value
+    remains in git history and in the other nine files. Rotation is still the fix.
+  - **Fewer fields, not more:** `total_sales_cents` is now written NULL (stale snapshot, not
+    personal data). Nothing new is copied. `sync_log` gains `started_at`, which it always had a
+    column for.
 - **2026-08-12/13** — `payments_stripe` verified PII-free before being documented as safe;
   `payments_paytrail` found storing `cardInfo` verbatim during a cross-repo review, fixed
   with an allowlist and existing rows cleaned.

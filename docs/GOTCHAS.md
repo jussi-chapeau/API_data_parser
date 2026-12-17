@@ -31,6 +31,21 @@ to cents, so `total_sales - internal_cost` was wrong by 100x, and the integer ty
 the decimals away on top (2515.43 EUR stored as 2515). Fixed in migration 056: store
 `internal_cost_cents`. The backend is renaming the field to `internalCostCents`, which has
 NOT shipped; `scripts/sync_routes.py` reads both shapes and records which one it saw.
+**FIXED UPSTREAM — verified 2026-12-15:** `/route` now sends `internalCostCents` (string
+cents) and no `internalCost`. The residual trap was ours: the N8N *Routes Sync* workflow kept
+reading the old name, got `undefined`, and wrote NULL into the route cost every night until it
+was retired on 2026-12-15 (39 of 64 routes costless, 32 routes on `orders` never synced).
+`scripts/sync_routes.py`, run by GitHub Actions, is now the only writer; it still accepts both
+shapes and flags `internalCost_eur` as a regression. `totalSales` is deliberately not read — it
+is a snapshot the backend does not recompute when orders join a route, so `total_sales_cents`
+is written NULL.
+**`/route` serves nothing dated before 2026-08-05** (measured 2026-12-15 across every 30-day
+window from 2024-01-01 on: 0 routes until 2026-08-05, then 64). 32 route ids referenced by
+`orders` (orders dated 2026-05-04..2026-08-05) therefore cannot be synced from here, and there is
+no by-id fallback: `/route/{id}` → 403, `?routeId=` → 400 (allowed params are `start_date`,
+`end_date`, `include` only). This is the backend index gap `docs/STATUS.md` tracks as
+`backfill_route_gsi2pk.py` not confirmed in production — fix it there, not here. The sync's
+default window starts 2026-05-01 so those routes land automatically once the backend does.
 
 **Non-numeric manual `charge.charge` values.** Some manual orders store rates or free text
 (e.g. `"119e/h"`, `"119e/h + laatikot 3,20e/kpl"`). Parser must reject these for
