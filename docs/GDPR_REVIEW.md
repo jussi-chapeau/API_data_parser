@@ -36,7 +36,7 @@ actually delete.
 | **Airtable `Palautteet`** → `core.feedback` → `public.customer_feedback` | **Email deliberately NOT synced** — `Sähköposti` holds a real address on 1,342 of 1,344 source records and is dropped at ingest by an allowlist. Free-text comments ARE synced, scrubbed for emails/phones/addresses/IBANs. Measured before deciding: across 1,339 staff comments, 0 emails, 0 phones, 0 addresses, 2 personal names. Live sync applied 1 redaction across 1,344 rows. No order key exists on the source, so this cannot be joined to `orders`. | ✅ New source 2026-09-22 |
 | **Statistics Finland (Paavo WFS)** → `geo.paavo_area` | **None** — open public statistics about postcode *areas*, never about people. Verified against the live 2026 layer: every column is an area-level aggregate, and Statistics Finland itself withholds figures for areas too small to publish (91 of 3,018 areas). No inbound personal data; nothing about Apukuski is sent outward — the WFS request carries no customer data, only a layer name. | ✅ New source 2026-09-21 |
 | `orders` → **`board.orders` view** → **Board dashboard** (`apukuski-dash-nexus` edge function `aws-master-data`) as login role `board_readonly` | **No customer identity.** Order id (pseudonymous: links back to a person only via the Backoffice), order state/type/origin, first schedule date, price incl. VAT, review **rating** (1–5, comment never leaves `orders`; 90 orders), hub id, partner **trade name** (91 values — subcontractors, not customers; some are sole traders trading under a personal name, e.g. a first name, so this is *worker* data), and **pickup city** derived inside the database from the address (11,873 orders, 262 cities, **157 of them with ≤ 2 orders** — village-level, a quasi-identifier when combined with date). No addresses, postcodes, customer name/email/phone, `user_id` or review text. The view stores nothing; erasure in `orders` takes effect at once. | 🟡 Migration 060 written and tested 2026-11-17, **not yet applied** |
-| **Backoffice `/ledger`** → `core.ledger_orders`, `core.ledger_rows` → `public.ledger_order_economics`, `core.partners` (hourly, `scripts/sync_ledger.py` from a GitHub Action) | **No customer identity.** Order id (pseudonymous), execution time, hub/organization ids, partner **trade name** (worker data where a sole trader trades under a personal name, as in the Board row), money in cents excl./incl. VAT, settlement status. **Deliberately not stored, verified on the live December 2026 response (189 orders, 975 rows):** the order's `sk` (`USER#{customerId}`, a customer key, on 189/189 orders), the `invoice` record, the rows' `notes`/`edits` free text (175 edits; staff commentary about partners and customers), `meta`. The sync copies an allowlist of named fields, and `tests/test_sync_ledger.py` asserts the payload carries none of those keys. Readers: `service_role` (writer, via a SECURITY DEFINER RPC), `bi_chatbot_readonly` (SELECT on the view, and on the `core` tables through `core`'s default privileges from migration 022). | ✅ New source 2026-12-17; migration 061 written, **not yet applied** |
+| **Backoffice `/ledger`** → `core.ledger_orders`, `core.ledger_rows` → `public.ledger_order_economics`, `core.partners` (hourly, `scripts/sync_ledger.py` from a GitHub Action) | **No customer identity.** Order id (pseudonymous), execution time, hub/organization ids, partner **trade name** (worker data where a sole trader trades under a personal name, as in the Board row), money in cents excl./incl. VAT, settlement status. **Deliberately not stored, verified on the live December 2026 response (189 orders, 975 rows):** the order's `sk` (`USER#{customerId}`, a customer key, on 189/189 orders), the `invoice` record, the rows' `notes`/`edits` free text (175 edits; staff commentary about partners and customers), `meta`. The sync copies an allowlist of named fields, and `tests/test_sync_ledger.py` asserts the payload carries none of those keys. Readers: `service_role` (writer, via a SECURITY DEFINER RPC), `bi_chatbot_readonly` (SELECT on the view and, by explicit grant in migration 062, on the three `core` objects -- the assumption that 022's default privileges would cover them was measured false on 2026-12-17). | ✅ New source 2026-12-17; migrations 061 and 062 **applied 2026-12-17**, first sync 2026-11 + 2026-12 written the same day |
 
 ---
 
@@ -223,6 +223,71 @@ workstreams: `leads`, `prospects`, `whatsapp_messages`, `orders_delete_candidate
 SELECT-able by `bi_chatbot_readonly`. `whatsapp_messages` in particular sounds like message
 content. Worth the same column-level review `orders` received in migration 043.
 
+### 🔴 #9 — `anon` can read AND write personal data in `public` (found 2026-12-17)
+Measured live with `has_table_privilege('anon', …)` over every `public` relation, prompted by
+the BI chatbot's portal audit. The anon key is public by design: it sits in the browser bundles
+of the Lovable BI portal and the Board app. Tables **without RLS** where anon holds SELECT,
+INSERT, UPDATE and DELETE through `public`'s default ACL:
+- `whatsapp_messages` (34,523 rows: `customer_phone`, `customer_name`, `message_text`, media
+  flags) and `partner_whatsapp_messages` (42: `partner_phone`, `partner_name`, `message_text`) —
+  written by the WhatsApp bot Veera, read by ASPA; **customer chat content readable and
+  deletable by anyone holding the anon key**;
+- `wa_report_log`, `partner_wa_report_log`, `wa_locks` — raw phone numbers;
+- `payments_paytrail` (`raw_payload` with card BIN/last-4, see the Paytrail finding),
+  `payments_stripe` (`raw_payload`);
+- `faqs`, `b2b_memory`, five `*_legacy` analytics tables — no personal data, but anon-writable.
+Tables **with RLS and a `FOR ALL … USING (true)` policy for `public`** (so anon has full
+read/write): `leads` (18 rows: `contact_name`, `contact_email`, `contact_phone`, `address`),
+`prospects` (65: `contact_name`, `contact_phone`, `contact_email`, `person_summary`,
+`ai_draft`), `projects`, `target_groups` — the B2B prospecting tool's tables; the policy names
+("anon all leads") say a browser app writes them with the anon key.
+Also anon-readable, no personal data: `ads_*`, `analytics_*`, `city_sizing_*`,
+`finland_benchmark_segments` views/tables (the portal's intended reads), and the view
+`orders_delete_approvals_current` (order ids and approver names).
+Every table **with RLS and no anon policy** (`orders`, `hubs`, `sync_log`, `research_*`,
+`orders_delete_*`, …) returns zero rows to anon — not exposed.
+**Why it happened:** `public`'s default privileges grant anon/authenticated full DML on every
+new table (the trapdoor migration 060 describes); RLS was never enabled on the WhatsApp,
+payments and WA-log tables, and the prospecting tool chose an open policy.
+**Not actioned here — Jussi informed 2026-12-17.** Revoking breaks whichever app writes with
+the anon key (Veera? the prospecting tool?), so the order is: identify the writer of each
+table, give it a dedicated role or `service_role`, then `REVOKE ALL … FROM anon, authenticated`
+and enable RLS. Target: decision by 2026-12-19, revoke within the week.
+
+### 🔴 #10 — Partner Portal edge function returns raw Airtable records with customer PII to the browser (found 2026-12-17)
+The Board app (`apukuski-dash-nexus`, `src/integrations/partnerPortal/api.ts` and the edge
+function `investor-metrics`) calls `get-aggregated-monthly-data` on a **different Supabase
+project** (`xhxueewawvdquypuwdms`, "Partner Portal", not under this account's Management API
+token) with that project's anon key embedded in the browser bundle. The function answers
+`401` without a key and, with the public anon key, returns Airtable *Tilitykset / Laskutukset*
+records whole (`raw_fields: f`, kept per record and stored in the Board's own `raw_fields`
+column). That Airtable table carries `Nimi`, `Puhelinnumero`, `Sähköposti` per settlement row
+(field list checked 2026-12-15). Checked from the code and the field list, no records
+downloaded. **A public endpoint serving customer name, phone and email.** Owner unknown to
+this repo — Jussi to identify (Arttu's Partner Portal?). Fix on their side: require a real
+user JWT or a server-side secret, and return only the aggregate fields the Board uses
+(`month`, `toteutunut_myynti`, `palvelumaksu`, `apukuskin_tuotto`, `alustamaksu`). On the
+Board's side: stop storing `raw_fields`. The 2026-12-15 Board decision already moves gig and
+revenue counts off Airtable onto the BI bot's board feed, which removes this call entirely.
+
+### 🟡 #11 — `service_role` key held by the Lovable portal; rotation plan (2026-12-17)
+The Board app's edge function `aws-master-data` reads `orders`, `hubs`, `routes`, `sync_log`
+from this project with the `service_role` key (secret `AWS_SUPABASE_SERVICE_KEY`), which
+bypasses RLS everywhere. Migration 060 (`board_readonly`, merged 2026-12-15) was built for
+exactly this and is **not yet applied**. Known holders of the `service_role` key, by key NAME,
+2026-12-17: this repo's `.env` and GitHub Actions secret `SUPABASE_SERVICE_KEY`
+(`ledger-sync.yml`; `routes-sync.yml` once merged); N8N Cloud — the credential used by 16
+workflow JSONs in `n8n-workflows/`; Lovable (`AWS_SUPABASE_SERVICE_KEY`, being removed by the
+portal); the market-research enrichment project's `.env` (`SUPABASE_SERVICE_ROLE_KEY`, points
+at this project); `agent_runner/seed_data.py` reads a `SUPABASE_SERVICE_KEY` (project unknown).
+The BI chatbot does **not** hold it (connects as `bi_chatbot_readonly`). Railway/production
+env of other services cannot be inventoried from this repo. **Plan:** (1) apply 060, set
+`board_readonly`'s password by hand, hand it to the portal — by 2026-12-19; (2) portal
+confirms `AWS_SUPABASE_SERVICE_KEY` is unreferenced; (3) rotate `service_role` in the Supabase
+dashboard and update GitHub secret, N8N credential, local `.env` files the same hour — target
+week of 2026-12-22, outside N8N's hourly order sync window; (4) `sync_log` shows every N8N
+workflow succeeding within the next cycle.
+
 ### ⚪ #4 — Infrastructure regions
 Supabase is confirmed **EU (Frankfurt, eu-central-1)** — seen directly in the project
 dashboard 2026-08-12. N8N Cloud's processing region and the Backoffice API's own hosting are
@@ -393,3 +458,19 @@ API response on the date given.
   the customers behind a list of orders (`docs/api/BACKOFFICE_CUSTOMER_EXPORT.md`). Nothing in
   this repo calls it. If something will, that is a new personal-data flow: row + log entry here
   first, and consent filtering is the caller's job, not the API's.
+
+- **2026-12-17** — **Portal audit follow-up (BI chatbot request).** (a) Measured what `anon`
+  can read and write in `public`: opened 🔴 #9 (WhatsApp, payments, leads/prospects readable and
+  writable by the public key) and 🔴 #10 (Partner Portal function serving raw Airtable records
+  with customer PII to the browser). Both reported to Jussi the same day; **nothing revoked yet**
+  because the writers of those tables must get their own role first. (b) Migration 062: explicit
+  grants for `bi_chatbot_readonly` on the ledger objects — the 022 default-privilege assumption in
+  061's row above was false; the row is corrected. (c) Migration 063 **applied**: role
+  `lovable_portal_readonly` (NOLOGIN until a human sets the password), SELECT on the ten
+  `city_sizing_*` / `finland_benchmark_segments` objects only plus an RLS policy on the four
+  tables, verified: cannot read `orders`. No personal data in scope. anon's SELECT on those ten
+  stays until the portal confirms it reads through the role; then a revoke migration. (d) 🟡 #11:
+  `service_role` key holders inventoried and a dated rotation plan written; depends on 060 being
+  applied first. (e) Airtable feedback (`core.feedback`, 1,345 rows) stopped at 2026-09-22
+  because `scripts/sync_airtable_feedback.py` ran once and was never scheduled, while *Palautteet*
+  still receives rows (newest 2026-12-07). Scheduling it is a player task; no new data category.

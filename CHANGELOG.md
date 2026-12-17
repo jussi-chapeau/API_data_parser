@@ -15,6 +15,39 @@ vX.Y.Z" vs. "BI Chatbot vX.Y.Z". Scheme (SemVer-ish, no public API so read loose
 Versions before 2026-08-08 are reconstructed retroactively from `git log` for continuity,
 not tagged at the time.
 
+## v1.14.0 — 2026-12-17
+
+- **New data source: the Backoffice settlement ledger** (`GET /ledger`, Joonas 2026-12-16; same
+  base URL and key as every other Backoffice endpoint). Contract at
+  `docs/api/BACKOFFICE_LEDGER_ENDPOINT.md`; the companion `POST /customer/export` is documented
+  in `docs/api/BACKOFFICE_CUSTOMER_EXPORT.md` for the marketing bot, which consumes it directly —
+  this pipeline stores nothing from it.
+  - Migration 061 applied: `core.ledger_orders`, `core.ledger_rows`, `public.ledger_order_economics`
+    (per-order economics excl. VAT, execution-month basis, readable by `bi_chatbot_readonly`) and
+    `core.partners` (partner register derived from the ledger). The order's customer key (`sk`)
+    is never stored.
+  - `scripts/sync_ledger.py` + GitHub Action `ledger-sync.yml`, hourly at :23, re-walking the
+    current and previous month; every run compares its sums with the API's `view=totals` and
+    logs MATCH or FAIL. First run by hand: 2026-11 (84 orders, 457 rows) and 2026-12 (189 orders,
+    975 rows). Four repository secrets created by name.
+  - **Coverage starts November 2026** and November is partial: the ledger is written at sale time
+    from the settlement module's go-live. Jun–Oct 2026 list executed orders with zero rows;
+    before June the endpoint lists nothing. A 24-month backfill was tried and is impossible
+    upstream, not here.
+  - Migration 062: `USAGE` on `core` and `SELECT` on `core.ledger_orders`, `core.ledger_rows`,
+    `core.partners` for `bi_chatbot_readonly` — 061 assumed `core`'s default privileges covered
+    them; the BI bot was refused even on the `security_invoker` view. Granted by hand, recorded.
+  - Found, not fixed here: `payments_stripe` has no row created after 2026-11-18 although Stripe
+    still holds completed sessions with `order_id` metadata after that date and the nightly N8N
+    job `payments-stripe-daily` reports success (rows_upserted falling 67 → 34 as the 30-day
+    window empties). The fetch returns no new sessions: an N8N-side credential or account
+    question, to be checked in the N8N UI. `payments_paytrail` is fresh (73 rows week of 14 Dec).
+  - Migration 063 applied: role `lovable_portal_readonly` (NOLOGIN until a password is set by
+    hand) with SELECT on the ten `city_sizing_*` / `finland_benchmark_segments` objects only, for
+    the Lovable BI portal's server side. anon keeps SELECT on them until the portal switches.
+  - Not deployed in this release: migration 060 (`board_readonly`), merged 2026-12-15 but not
+    applied; `.github/workflows/routes-sync.yml` still with its player.
+
 ## v1.13.0 — 2026-09-23
 
 - **Adopted the Backoffice `/route` contract** — spec stored at
